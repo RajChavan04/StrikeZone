@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Strike Zone</title>
+<link href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0;user-select:none}
+body{overflow:hidden;font-family:'Saira Condensed',sans-serif;color:#f3f0e4;background:#232a1f;touch-action:none}
+canvas{display:block}
+[hidden]{display:none!important}
+#menu{position:fixed;inset:0;overflow:auto;padding:5vh 7vw;background:linear-gradient(90deg,#1b2118f2 45%,#1b211866)}
+h1{font-size:clamp(3rem,9vw,6rem);font-weight:800;line-height:1}
+#msg{font-size:1.3rem;margin:8px 0 18px;color:#ffb02e}
+.list{display:grid;gap:8px;max-width:420px}
+button{font:800 1.25rem 'Saira Condensed',sans-serif;color:inherit;background:#3b4632;border:0;border-left:6px solid #ff7a1a;padding:10px 16px;text-align:left;cursor:pointer}
+button:hover,button:focus-visible{background:#54633f;outline:2px solid #ffb02e}
+small{display:block;font-weight:500;font-size:1rem;opacity:.8}
+.keys{margin-top:18px;opacity:.7}
+#hud{position:fixed;inset:0;pointer-events:none;text-shadow:0 1px 3px #000}
+#goal{position:absolute;top:12px;width:100%;text-align:center;font-size:1.4rem}
+#cross{position:absolute;left:50%;top:50%;width:22px;height:22px;transform:translate(-50%,-50%);background:linear-gradient(#fff,#fff) center/2px 100% no-repeat,linear-gradient(#fff,#fff) center/100% 2px no-repeat}
+#scope{position:absolute;inset:0;display:none;background:linear-gradient(#000,#000) center/1px 100% no-repeat,linear-gradient(#000,#000) center/100% 1px no-repeat,radial-gradient(circle,transparent 34vmin,#000 34.5vmin)}
+#hit{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:2.4rem;color:#ff7a1a;opacity:0}
+#hurt{position:absolute;inset:0;box-shadow:inset 0 0 120px 30px #c4120c;opacity:0}
+#hp{position:absolute;left:24px;bottom:20px;font-size:1.3rem}
+#hp i{display:block;width:min(240px,32vw);height:10px;background:#0007}
+#hpbar{display:block;height:100%;background:#9ed04a}
+#ammo{position:absolute;right:24px;bottom:14px;text-align:right;font-size:1.3rem}
+#count{display:block;font-size:2.6rem;line-height:1}
+#touch{display:none}
+@media(pointer:coarse){
+#touch{display:block}
+#touch button{position:absolute;pointer-events:auto;border:2px solid #fff8;border-radius:50%;width:66px;height:66px;padding:0;text-align:center;background:#0006;font-size:1rem}
+[data-a=fire]{right:24px;bottom:100px}[data-a=aim]{right:104px;bottom:140px}[data-a=reload]{right:104px;bottom:62px}[data-a=swap]{right:24px;bottom:184px}[data-a=pause]{right:12px;top:48px}}
+</style>
+</head>
+<body>
+<div id="hud" hidden>
+  <div id="goal"></div>
+  <div id="cross"></div><div id="scope"></div><div id="hurt"></div><div id="hit">✕</div>
+  <div id="hp"><span id="hptext"></span><i><b id="hpbar"></b></i></div>
+  <div id="ammo"><span id="gun"></span><strong id="count"></strong></div>
+  <div id="touch">
+    <button data-a="fire">Fire</button><button data-a="aim">Aim</button>
+    <button data-a="reload">Reload</button><button data-a="swap">Gun</button><button data-a="pause">Pause</button>
+  </div>
+</div>
+<div id="menu">
+  <h1>Strike Zone</h1>
+  <p id="msg">Pick a mission, or warm up on the training ground.</p>
+  <div class="list">
+    <button id="resume" hidden>Resume</button>
+    <button data-m="train">Training ground<small>Targets only. No damage, endless ammo.</small></button>
+    <button data-m="0">Mission 1: Clear the yard<small>Eliminate 5 enemies.</small></button>
+    <button data-m="1">Mission 2: Hold out<small>Survive for 60 seconds.</small></button>
+    <button data-m="2">Mission 3: The commander<small>Defeat the squad and its armoured leader.</small></button>
+  </div>
+  <p class="keys">WASD move, Shift run, mouse look, left click fire, right click aim, R reload, 1–5 guns, Esc pause</p>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const GUNS = [
+  {name:'Pistol',   dmg:28, rate:.28, mag:12, reload:1.1, spread:.015, pellets:1, zoom:58, auto:false, kick:.018},
+  {name:'SMG',      dmg:17, rate:.07, mag:35, reload:1.6, spread:.035, pellets:1, zoom:55, auto:true,  kick:.008},
+  {name:'Assault rifle', dmg:30, rate:.11, mag:30, reload:2, spread:.02, pellets:1, zoom:45, auto:true, kick:.012},
+  {name:'Shotgun',  dmg:16, rate:.8,  mag:6,  reload:2.4, spread:.09,  pellets:8, zoom:60, auto:false, kick:.05},
+  {name:'Sniper',   dmg:120,rate:1.3, mag:5,  reload:2.8, spread:.05,  pellets:1, zoom:18, auto:false, kick:.07}
+];
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9fc0d6);
+scene.fog = new THREE.Fog(0x9fc0d6, 40, 110);
+const camera = new THREE.PerspectiveCamera(75, 1, .1, 200);
+camera.rotation.order = 'YXZ';
+scene.add(camera, new THREE.HemisphereLight(0xffffff, 0x4a5230, .9));
+const sun = new THREE.DirectionalLight(0xffffff, .5);
+sun.position.set(20,40,10); scene.add(sun);
+function resize(){ renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+
+function box(w,h,d,color,x,y,z,parent=scene){
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), new THREE.MeshLambertMaterial({color}));
+  m.position.set(x,y,z); parent.add(m); return m;
+}
+box(90,1,90,0x77834f,0,-.5,0);
+const solids = [];
+function solid(w,h,d,c,x,z){ const m = box(w,h,d,c,x,h/2,z); solids.push({m,x,z,w:w/2,d:d/2}); }
+[[90,1,0,-45],[90,1,0,45],[1,90,-45,0],[1,90,45,0]].forEach(([w,d,x,z])=>solid(w,4,d,0x8c8271,x,z));
+[[-12,-8],[10,-14],[0,-24],[18,4],[-20,10],[6,14],[-8,24],[24,-26],[-28,-22],[28,22]]
+  .forEach(([x,z],i)=> solid(i%3?3:7, i%2?2.6:1.3, 3, i%2?0x9a6b3f:0x66707a, x, z));
+
+// gun held by the player
+const viewGun = new THREE.Group(); camera.add(viewGun);
+let flash;
+function buildGun(i){
+  viewGun.clear();
+  const len = [.3,.45,.8,.75,1.1][i];
+  box(.09,.12,len,0x2b2f33,0,0,-len/2,viewGun);
+  box(.07,.2,.1,0x4a3525,0,-.14,-.08,viewGun);
+  if(i===1||i===2) box(.06,.24,.09,0x1a1a1a,0,-.16,-len*.55,viewGun);
+  if(i===3) box(.11,.08,.25,0x7a4a28,0,-.08,-len*.7,viewGun);
+  if(i===4) box(.08,.08,.35,0x111111,0,.11,-.35,viewGun);
+  flash = box(.12,.12,.12,0xffd24a,0,0,-len-.08,viewGun); flash.visible = false;
+}
+
+let audio;
+function bang(vol, dur){
+  audio = audio || new (window.AudioContext||window.webkitAudioContext)();
+  const n = audio.createBuffer(1, audio.sampleRate*dur, audio.sampleRate), d = n.getChannelData(0);
+  for(let i=0;i<d.length;i++) d[i] = (Math.random()*2-1)*Math.pow(1-i/d.length,3)*vol;
+  const s = audio.createBufferSource(); s.buffer = n; s.connect(audio.destination); s.start();
+}
+
+const S = {running:false}, keys = {}, ray = new THREE.Raycaster();
+let foes = [], yaw = 0, pitch = 0, firing = false, aiming = false;
+
+function blocked(x,z,r=.5){ return solids.some(s=>Math.abs(x-s.x)<s.w+r && Math.abs(z-s.z)<s.d+r); }
+function step(pos,dx,dz){ if(!blocked(pos.x+dx,pos.z)) pos.x+=dx; if(!blocked(pos.x,pos.z+dz)) pos.z+=dz; }
+
+function addFoe(x,z,type){
+  const g = new THREE.Group(), boss = type==='boss', target = type==='target';
+  const color = target?0xf3f0e4:boss?0x5a1f1f:0x7a3b2e;
+  box(.8,1.1,.45,color,0,1.05,0,g);
+  const head = box(.45,.45,.45,target?0xff7a1a:0xd2a27c,0,1.85,0,g);
+  if(target) box(.3,.3,.02,0xd1261b,0,1.15,.25,g);
+  else { box(.25,.6,.3,0x30352a,-.22,.3,0,g); box(.25,.6,.3,0x30352a,.22,.3,0,g); box(.1,.1,.8,0x111111,.45,1.2,.35,g); }
+  if(boss) g.scale.setScalar(1.25);
+  g.position.set(x,0,z); scene.add(g);
+  const f = {g,head,type,hp:boss?400:100,cool:1.5+Math.random(),side:Math.random()<.5?-1:1,dead:0,baseX:x};
+  g.children.forEach(c=>c.userData.foe=f); foes.push(f);
+}
+function spawn(type){
+  let x,z;
+  do { x=Math.random()*70-35; z=Math.random()*70-35; } while(blocked(x,z,1) || Math.hypot(x-camera.position.x,z-camera.position.z)<20);
+  addFoe(x,z,type);
+}
+
+function selectGun(i){ S.gun=i; S.reloading=0; buildGun(i); }
+function start(mode){
+  foes.forEach(f=>scene.remove(f.g)); foes=[];
+  Object.assign(S,{mode,hp:100,kills:0,shots:0,hits:0,time:0,cool:0,spawnIn:3,over:false,ammo:GUNS.map(g=>g.mag)});
+  camera.position.set(0,1.7,36); yaw=pitch=0; selectGun(2);
+  if(mode==='train'){ [-12,-6,0,6,12].forEach((x,i)=>addFoe(x,[20,8,-5,8,20][i],'target')); }
+  else if(mode==='0') for(let i=0;i<5;i++) spawn('foe');
+  else if(mode==='1') for(let i=0;i<3;i++) spawn('foe');
+  else { for(let i=0;i<5;i++) spawn('foe'); spawn('boss'); }
+  play();
+}
+const touch = matchMedia('(pointer:coarse)').matches;
+function play(){
+  S.running=true; $('#menu').hidden=true; $('#hud').hidden=false;
+  if(!touch) renderer.domElement.requestPointerLock?.();
+}
+function pause(text){
+  S.running=false; firing=aiming=false; for(const k in keys) keys[k]=false;
+  $('#menu').hidden=false; $('#hud').hidden=true; $('#resume').hidden=S.over; $('#msg').textContent=text||'Paused';
+  document.exitPointerLock?.();
+}
+function end(text){ S.over=true; pause(text); }
+
+function reload(){ const g=GUNS[S.gun]; if(!S.reloading && S.ammo[S.gun]<g.mag) S.reloading=g.reload; }
+function shoot(){
+  const g = GUNS[S.gun];
+  if(S.cool>0 || S.reloading) return;
+  if(S.ammo[S.gun]<=0) return reload();
+  S.cool=g.rate; S.shots++; if(S.mode!=='train' || S.ammo[S.gun]===1) S.ammo[S.gun]--;
+  bang(.35, S.gun>2?.4:.16);
+  const spread = g.spread*(aiming?.15:1);
+  camera.updateMatrixWorld();
+  const meshes = solids.map(s=>s.m).concat(...foes.filter(f=>!f.dead).map(f=>f.g.children));
+  let landed=false;
+  for(let p=0;p<g.pellets;p++){
+    const pellet = g.pellets>1 ? Math.max(spread,.04) : spread;
+    ray.setFromCamera({x:(Math.random()-.5)*pellet, y:(Math.random()-.5)*pellet}, camera);
+    const h = ray.intersectObjects(meshes)[0], f = h?.object.userData.foe;
+    if(!f || f.dead) continue;
+    landed=true; f.hp -= g.dmg*(h.object===f.head?2:1);
+    if(f.hp<=0){ f.dead=.01; S.kills++; }
+  }
+  if(landed){ S.hits++; $('#hit').style.opacity=1; }
+  pitch += g.kick; flash.visible=true; setTimeout(()=>flash.visible=false,45);
+  viewGun.userData.kick = .08;
+  if(!g.auto) firing=false;
+}
+
+function updateFoe(f,dt){
+  const p = f.g.position;
+  if(f.dead){
+    f.dead+=dt; f.g.rotation.x = -Math.min(f.dead*5,1.55);
+    if(f.type==='target' && f.dead>2){ f.dead=0; f.hp=100; f.g.rotation.x=0; }
+    return;
+  }
+  if(f.type==='target'){ if(Math.abs(f.baseX)!==6) return; p.x = f.baseX+Math.sin(performance.now()/900)*4; return; }
+  const dx=camera.position.x-p.x, dz=camera.position.z-p.z, dist=Math.hypot(dx,dz);
+  f.g.rotation.y = Math.atan2(dx,dz);
+  const from = new THREE.Vector3(p.x,1.6,p.z), dir = camera.position.clone().sub(from);
+  ray.set(from, dir.clone().normalize()); ray.far = dir.length();
+  const sees = !ray.intersectObjects(solids.map(s=>s.m)).length; ray.far = Infinity;
+  const v = (f.type==='boss'?2.4:3.2)*dt, nx=dx/dist, nz=dz/dist;
+  const forward = !sees||dist>16 ? 1 : dist<7 ? -1 : 0, strafe = forward===1&&sees ? 0 : f.side*.7;
+  const ox=p.x, oz=p.z;
+  step(p,(nx*forward+nz*strafe)*v,(nz*forward-nx*strafe)*v);
+  if(Math.hypot(p.x-ox,p.z-oz)<v*.3 || Math.random()<dt*.4) f.side*=-1;
+  f.cool-=dt;
+  if(sees && dist<35 && f.cool<=0){
+    f.cool = (f.type==='boss'?.5:1.1)+Math.random()*.6;
+    bang(.12,.15);
+    if(Math.random() < .75-dist/60){ S.hp -= f.type==='boss'?12:8; $('#hurt').style.opacity=1; }
+  }
+}
+
+function update(dt){
+  S.time+=dt; S.cool-=dt;
+  if(S.reloading){ S.reloading-=dt; if(S.reloading<=0){ S.reloading=0; S.ammo[S.gun]=GUNS[S.gun].mag; } }
+  let f=(keys.KeyW?1:0)-(keys.KeyS?1:0)+(S.ty||0), r=(keys.KeyD?1:0)-(keys.KeyA?1:0)+(S.tx||0);
+  const len=Math.max(1,Math.hypot(f,r)), v=(aiming?3:keys.ShiftLeft?9:6)*dt/len;
+  step(camera.position,(-Math.sin(yaw)*f+Math.cos(yaw)*r)*v,(-Math.cos(yaw)*f-Math.sin(yaw)*r)*v);
+  camera.rotation.set(pitch,yaw,0);
+  if(firing) shoot();
+  foes.forEach(x=>updateFoe(x,dt));
+  const alive = foes.filter(x=>!x.dead).length;
+  let goal;
+  if(S.mode==='train') goal = `Training: ${S.kills} targets down, accuracy ${S.shots?Math.round(S.hits/S.shots*100):0}%`;
+  else if(S.mode==='1'){
+    goal = `Survive: ${Math.ceil(60-S.time)} s`;
+    if((S.spawnIn-=dt)<=0 && alive<6){ spawn('foe'); S.spawnIn=5; }
+    if(S.time>=60) end('Mission complete. You held out.');
+  } else {
+    goal = `Enemies left: ${alive}`;
+    if(!alive) end(`Mission complete in ${Math.round(S.time)} seconds.`);
+  }
+  if(S.hp<=0) end('You were taken down. Try again and use cover.');
+  $('#goal').textContent=goal;
+  $('#hptext').textContent=`Health ${Math.max(0,S.hp)}`; $('#hpbar').style.width=Math.max(0,S.hp)+'%';
+  $('#gun').textContent=GUNS[S.gun].name;
+  $('#count').textContent=S.reloading?'Reloading':`${S.ammo[S.gun]} / ${GUNS[S.gun].mag}`;
+}
+
+let last=performance.now();
+function loop(now){
+  const dt=Math.min((now-last)/1000,.05); last=now;
+  if(S.running) update(dt);
+  const g=GUNS[S.gun||0], scoped=aiming&&S.gun===4;
+  camera.fov += ((aiming?g.zoom:75)-camera.fov)*.25; camera.updateProjectionMatrix();
+  viewGun.userData.kick=(viewGun.userData.kick||0)*.82;
+  viewGun.position.set(aiming?0:.25, aiming?-.14:-.25, -.35+viewGun.userData.kick);
+  viewGun.visible=!scoped;
+  $('#scope').style.display=scoped?'block':'none'; $('#cross').style.display=scoped?'none':'block';
+  for(const id of ['#hit','#hurt']) $(id).style.opacity=Math.max(0,$(id).style.opacity-dt*4);
+  renderer.render(scene,camera);
+  requestAnimationFrame(loop);
+}
+
+function look(dx,dy){
+  const k=.0023*camera.fov/75;
+  yaw-=dx*k; pitch=Math.max(-1.4,Math.min(1.4,pitch-dy*k));
+}
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>start(b.dataset.m));
+$('#resume').onclick=play;
+addEventListener('keydown',e=>{
+  keys[e.code]=true; if(!S.running) return;
+  if(e.code==='KeyR') reload();
+  if(e.code==='Escape'||e.code==='KeyP') pause();
+  const n=+e.key; if(n>=1&&n<=5) selectGun(n-1);
+});
+addEventListener('keyup',e=>keys[e.code]=false);
+addEventListener('mousedown',e=>{ if(!S.running||touch) return; if(e.button===0) firing=true; if(e.button===2) aiming=true; });
+addEventListener('mouseup',e=>{ if(touch) return; if(e.button===0) firing=false; if(e.button===2) aiming=false; });
+addEventListener('mousemove',e=>{ if(S.running&&!touch) look(e.movementX,e.movementY); });
+addEventListener('contextmenu',e=>e.preventDefault());
+document.addEventListener('pointerlockchange',()=>{ if(!document.pointerLockElement&&S.running&&!touch) pause(); });
+
+// touch: left half moves, right half looks
+document.querySelectorAll('[data-a]').forEach(b=>{
+  b.addEventListener('pointerdown',()=>{
+    const a=b.dataset.a;
+    if(a==='fire') firing=true; if(a==='aim') aiming=!aiming;
+    if(a==='reload') reload(); if(a==='swap') selectGun((S.gun+1)%5); if(a==='pause') pause();
+  });
+  if(b.dataset.a==='fire') ['pointerup','pointercancel','pointerleave'].forEach(t=>b.addEventListener(t,()=>firing=false));
+});
+const fingers={}, cv=renderer.domElement;
+cv.addEventListener('pointerdown',e=>{ if(touch) fingers[e.pointerId]={move:e.clientX<innerWidth/2,x:e.clientX,y:e.clientY}; });
+cv.addEventListener('pointermove',e=>{
+  const t=fingers[e.pointerId]; if(!t) return;
+  if(t.move){ S.tx=Math.max(-1,Math.min(1,(e.clientX-t.x)/50)); S.ty=Math.max(-1,Math.min(1,(t.y-e.clientY)/50)); }
+  else { look((e.clientX-t.x)*2,(e.clientY-t.y)*2); t.x=e.clientX; t.y=e.clientY; }
+});
+['pointerup','pointercancel'].forEach(n=>cv.addEventListener(n,e=>{ if(fingers[e.pointerId]?.move) S.tx=S.ty=0; delete fingers[e.pointerId]; }));
+
+S.gun=2; buildGun(2); camera.position.set(0,1.7,36);
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
