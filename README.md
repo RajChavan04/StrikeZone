@@ -2,7 +2,7 @@
 
 A browser game built with HTML, CSS and JavaScript.
 
-🎮 **[Play Now](https://rajchavan04.github.io/your-repo-name/)**
+🎮 **[Play Now](https://rajchavan04.github.io/StrikeZone/)**
 
 ## Features
 - Feature one
